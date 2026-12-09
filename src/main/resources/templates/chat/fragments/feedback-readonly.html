@@ -1,0 +1,15 @@
+<th:block th:fragment="feedback-readonly(fb)"
+          th:if="${fb != null}"
+          th:with="hasBadge=${fb.rating == 1 or fb.rating == -1}, hasComment=${fb.comment != null and !#strings.isEmpty(#strings.trim(fb.comment))}">
+    <div th:if="${hasBadge or hasComment}"
+         class="feedback-readonly"
+         th:classappend="${fb.rating == 1 ? ' is-positive' : (fb.rating == -1 ? ' is-negative' : '')}">
+        <div th:if="${hasBadge}" class="feedback-readonly-header">
+            <span th:if="${fb.rating == 1}" class="badge badge-success">👍 Helpful</span>
+            <span th:if="${fb.rating == -1}" class="badge badge-danger">👎 Unhelpful</span>
+        </div>
+        <div th:if="${hasComment}"
+             class="feedback-readonly-comment"
+             th:text="${fb.comment}"></div>
+    </div>
+</th:block>

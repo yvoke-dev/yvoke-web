@@ -1456,6 +1456,8 @@ public class ChatThreadRenderingIT {
         UUID msgPositiveWithCommentId = UUID.randomUUID();
         UUID msgNegativeBareId = UUID.randomUUID();
         UUID msgUnratedId = UUID.randomUUID();
+        UUID msgNumericBareId = UUID.randomUUID();
+        UUID msgNumericWithCommentId = UUID.randomUUID();
 
         try {
             Instant t0 = Instant.now();
@@ -1510,10 +1512,46 @@ public class ChatThreadRenderingIT {
                             0,
                             "done",
                             "m"));
+            messageRepository.save(
+                    new Message(
+                            msgNumericBareId,
+                            convId,
+                            "assistant",
+                            "Fourth numeric bare answer",
+                            "oim-ask",
+                            List.of(),
+                            List.of(),
+                            t0.plusSeconds(3),
+                            10,
+                            20,
+                            30,
+                            0,
+                            0,
+                            "done",
+                            "m"));
+            messageRepository.save(
+                    new Message(
+                            msgNumericWithCommentId,
+                            convId,
+                            "assistant",
+                            "Fifth numeric commented answer",
+                            "oim-ask",
+                            List.of(),
+                            List.of(),
+                            t0.plusSeconds(4),
+                            10,
+                            20,
+                            30,
+                            0,
+                            0,
+                            "done",
+                            "m"));
 
             feedbackRepository.upsert(
                     msgPositiveWithCommentId, 1, "Very clear answer! <script>alert(1)</script>");
             feedbackRepository.upsert(msgNegativeBareId, -1, null);
+            feedbackRepository.upsert(msgNumericBareId, 3, null);
+            feedbackRepository.upsert(msgNumericWithCommentId, 3, "Legacy numeric rating note");
 
             jdbcClient
                     .sql("UPDATE conversations SET source = 'desktop', area = 'OIM' WHERE id = :id")
@@ -1549,20 +1587,40 @@ public class ChatThreadRenderingIT {
                     extractMessageRow(adminHtml, msgPositiveWithCommentId, msgNegativeBareId);
             assertThat(positiveBlock)
                     .contains("feedback-readonly")
+                    .contains("is-positive")
                     .contains("badge-success")
-                    .contains("Helpful")
+                    .contains("👍 Helpful")
+                    .doesNotContain("👎 Unhelpful")
                     .contains("feedback-readonly-comment")
                     .contains("Very clear answer! &lt;script&gt;alert(1)&lt;/script&gt;");
 
             String negativeBlock = extractMessageRow(adminHtml, msgNegativeBareId, msgUnratedId);
             assertThat(negativeBlock)
                     .contains("feedback-readonly")
+                    .contains("is-negative")
                     .contains("badge-danger")
-                    .contains("Unhelpful")
+                    .contains("👎 Unhelpful")
+                    .doesNotContain("👍 Helpful")
                     .doesNotContain("feedback-readonly-comment");
 
-            String unratedBlock = extractMessageRow(adminHtml, msgUnratedId, null);
+            String unratedBlock = extractMessageRow(adminHtml, msgUnratedId, msgNumericBareId);
             assertThat(unratedBlock).doesNotContain("feedback-readonly");
+
+            String numericBareBlock =
+                    extractMessageRow(adminHtml, msgNumericBareId, msgNumericWithCommentId);
+            assertThat(numericBareBlock)
+                    .doesNotContain("feedback-readonly")
+                    .doesNotContain("feedback-readonly-header");
+
+            String numericCommentBlock =
+                    extractMessageRow(adminHtml, msgNumericWithCommentId, null);
+            assertThat(numericCommentBlock)
+                    .contains("feedback-readonly")
+                    .contains("feedback-readonly-comment")
+                    .contains("Legacy numeric rating note")
+                    .doesNotContain("feedback-readonly-header")
+                    .doesNotContain("is-positive")
+                    .doesNotContain("is-negative");
 
             // 1b. Area Admin for the conversation's area also sees read-only feedback without
             // interactive controls.
@@ -1631,7 +1689,8 @@ public class ChatThreadRenderingIT {
                     .doesNotContain("feedback-buttons-container")
                     .doesNotContain("feedback-thumbs-up")
                     .doesNotContain("feedback-readonly")
-                    .doesNotContain("Very clear answer!");
+                    .doesNotContain("Very clear answer!")
+                    .doesNotContain("Legacy numeric rating note");
         } finally {
             jdbcClient.sql("DELETE FROM conversations WHERE id = :id").param("id", convId).update();
         }
