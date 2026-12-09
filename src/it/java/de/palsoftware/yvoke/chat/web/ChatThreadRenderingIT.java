@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import de.palsoftware.yvoke.chat.core.model.Conversation;
 import de.palsoftware.yvoke.chat.core.model.ConversationSetting;
 import de.palsoftware.yvoke.chat.core.model.Message;
+import de.palsoftware.yvoke.chat.core.repository.FeedbackRepository;
 import de.palsoftware.yvoke.chat.core.repository.MessageRepository;
 import de.palsoftware.yvoke.chat.core.service.ChatConversationService;
 import de.palsoftware.yvoke.chat.orchestration.OrchestratorProfile;
@@ -65,6 +66,8 @@ public class ChatThreadRenderingIT {
     @Autowired private ChatConversationService chatConversationService;
 
     @Autowired private MessageRepository messageRepository;
+
+    @Autowired private FeedbackRepository feedbackRepository;
 
     @Autowired private OrchestratorProfileRepository orchestratorProfileRepository;
 
@@ -1431,6 +1434,222 @@ public class ChatThreadRenderingIT {
                     .param("id4", desktopXssId)
                     .update();
         }
+    }
+
+    @Test
+    @DisplayName(
+            "Read-only thread displays message rating and comment to authorized viewers without"
+                    + " interactive controls, while hiding feedback from public viewers")
+    public void readOnlyThreadShowsFeedbackToAuthorizedViewersAndHidesFromPublicViewers()
+            throws Exception {
+        String ownerOid = "fb-ro-owner-oid";
+        String adminOid = "fb-ro-admin-oid";
+        String viewerOid = "fb-ro-viewer-oid";
+        userRepository.upsert(ownerOid, "fb-ro-owner@local", "Feedback Owner");
+        userRepository.upsert(adminOid, "fb-ro-admin@local", "Feedback Admin");
+        userRepository.upsert(viewerOid, "fb-ro-viewer@local", "Feedback Viewer");
+
+        setSecurityContext(ownerOid, "fb-ro-owner@local", "Feedback Owner");
+        Conversation conv = chatConversationService.createConversation();
+        UUID convId = conv.id();
+
+        UUID msgPositiveWithCommentId = UUID.randomUUID();
+        UUID msgNegativeBareId = UUID.randomUUID();
+        UUID msgUnratedId = UUID.randomUUID();
+
+        try {
+            Instant t0 = Instant.now();
+            messageRepository.save(
+                    new Message(
+                            msgPositiveWithCommentId,
+                            convId,
+                            "assistant",
+                            "First answer body",
+                            "oim-ask",
+                            List.of(),
+                            List.of(),
+                            t0,
+                            10,
+                            20,
+                            30,
+                            0,
+                            0,
+                            "done",
+                            "m"));
+            messageRepository.save(
+                    new Message(
+                            msgNegativeBareId,
+                            convId,
+                            "assistant",
+                            "Second answer body",
+                            "oim-ask",
+                            List.of(),
+                            List.of(),
+                            t0.plusSeconds(1),
+                            10,
+                            20,
+                            30,
+                            0,
+                            0,
+                            "done",
+                            "m"));
+            messageRepository.save(
+                    new Message(
+                            msgUnratedId,
+                            convId,
+                            "assistant",
+                            "Third unrated answer",
+                            "oim-ask",
+                            List.of(),
+                            List.of(),
+                            t0.plusSeconds(2),
+                            10,
+                            20,
+                            30,
+                            0,
+                            0,
+                            "done",
+                            "m"));
+
+            feedbackRepository.upsert(
+                    msgPositiveWithCommentId, 1, "Very clear answer! <script>alert(1)</script>");
+            feedbackRepository.upsert(msgNegativeBareId, -1, null);
+
+            jdbcClient
+                    .sql("UPDATE conversations SET source = 'desktop', area = 'OIM' WHERE id = :id")
+                    .param("id", convId)
+                    .update();
+
+            // 1. Admin opening another user's conversation sees read-only feedback on the rated
+            // messages only, with XSS-escaped comments and no interactive rating controls.
+            var adminLogin =
+                    oidcLogin()
+                            .idToken(token ->
+                                    token.claim("oid", adminOid)
+                                            .claim("name", "Feedback Admin")
+                                            .claim("email", "fb-ro-admin@local"))
+                            .authorities(
+                                    new SimpleGrantedAuthority("ROLE_ADMIN"),
+                                    new SimpleGrantedAuthority("ROLE_USER"));
+            MvcResult adminResult =
+                    mockMvc.perform(get("/chat/" + convId).with(adminLogin).with(csrf()))
+                            .andExpect(status().isOk())
+                            .andReturn();
+            assertThat(adminResult.getModelAndView().getModel().get("isReadOnly")).isEqualTo(true);
+            String adminHtml = adminResult.getResponse().getContentAsString();
+            assertThat(adminHtml)
+                    .doesNotContain("feedback-buttons-container")
+                    .doesNotContain("feedback-thumbs-up")
+                    .doesNotContain("feedback-thumbs-down")
+                    .doesNotContain("feedback-comment-form")
+                    .doesNotContain("submit-comment-btn")
+                    .doesNotContain("<script>alert(1)</script>");
+
+            String positiveBlock =
+                    extractMessageRow(adminHtml, msgPositiveWithCommentId, msgNegativeBareId);
+            assertThat(positiveBlock)
+                    .contains("feedback-readonly")
+                    .contains("badge-success")
+                    .contains("Helpful")
+                    .contains("feedback-readonly-comment")
+                    .contains("Very clear answer! &lt;script&gt;alert(1)&lt;/script&gt;");
+
+            String negativeBlock = extractMessageRow(adminHtml, msgNegativeBareId, msgUnratedId);
+            assertThat(negativeBlock)
+                    .contains("feedback-readonly")
+                    .contains("badge-danger")
+                    .contains("Unhelpful")
+                    .doesNotContain("feedback-readonly-comment");
+
+            String unratedBlock = extractMessageRow(adminHtml, msgUnratedId, null);
+            assertThat(unratedBlock).doesNotContain("feedback-readonly");
+
+            // 1b. Area Admin for the conversation's area also sees read-only feedback without
+            // interactive controls.
+            String areaAdminOid = "fb-ro-area-admin-oid";
+            userRepository.upsert(areaAdminOid, "fb-ro-area-admin@local", "Feedback Area Admin");
+            var areaAdminLogin =
+                    oidcLogin()
+                            .idToken(token ->
+                                    token.claim("oid", areaAdminOid)
+                                            .claim("name", "Feedback Area Admin")
+                                            .claim("email", "fb-ro-area-admin@local"))
+                            .authorities(
+                                    new SimpleGrantedAuthority("ROLE_AREA_ADMIN"),
+                                    new SimpleGrantedAuthority("AREA_ADMIN_OIM"),
+                                    new SimpleGrantedAuthority("AREA_USER_OIM"),
+                                    new SimpleGrantedAuthority("ROLE_USER"));
+            MvcResult areaAdminResult =
+                    mockMvc.perform(get("/chat/" + convId).with(areaAdminLogin).with(csrf()))
+                            .andExpect(status().isOk())
+                            .andReturn();
+            assertThat(areaAdminResult.getModelAndView().getModel().get("isReadOnly"))
+                    .isEqualTo(true);
+            String areaAdminHtml = areaAdminResult.getResponse().getContentAsString();
+            assertThat(areaAdminHtml)
+                    .doesNotContain("feedback-buttons-container")
+                    .doesNotContain("feedback-thumbs-up")
+                    .contains("feedback-readonly")
+                    .contains("Very clear answer! &lt;script&gt;alert(1)&lt;/script&gt;");
+
+            // 2. Owner opening their own read-only claude-plugin conversation also sees the
+            // recorded feedback in read-only form without interactive buttons.
+            jdbcClient
+                    .sql("UPDATE conversations SET source = 'claude-plugin' WHERE id = :id")
+                    .param("id", convId)
+                    .update();
+            var ownerLogin = testUserLogin(ownerOid, "fb-ro-owner@local", "Feedback Owner");
+            MvcResult pluginOwnerResult =
+                    mockMvc.perform(get("/chat/" + convId).with(ownerLogin).with(csrf()))
+                            .andExpect(status().isOk())
+                            .andReturn();
+            assertThat(pluginOwnerResult.getModelAndView().getModel().get("isReadOnly"))
+                    .isEqualTo(true);
+            String pluginOwnerHtml = pluginOwnerResult.getResponse().getContentAsString();
+            assertThat(pluginOwnerHtml)
+                    .doesNotContain("feedback-buttons-container")
+                    .doesNotContain("feedback-thumbs-up")
+                    .contains("feedback-readonly")
+                    .contains("Very clear answer! &lt;script&gt;alert(1)&lt;/script&gt;");
+
+            // 3. Non-owner regular user viewing a public-tagged conversation must NOT see the
+            // owner's private feedback rating or comment.
+            jdbcClient
+                    .sql(
+                            "UPDATE conversations SET source = 'web', tags = ARRAY['public']"
+                                    + " WHERE id = :id")
+                    .param("id", convId)
+                    .update();
+            var viewerLogin = testUserLogin(viewerOid, "fb-ro-viewer@local", "Feedback Viewer");
+            MvcResult viewerResult =
+                    mockMvc.perform(get("/chat/" + convId).with(viewerLogin).with(csrf()))
+                            .andExpect(status().isOk())
+                            .andReturn();
+            assertThat(viewerResult.getModelAndView().getModel().get("isReadOnly")).isEqualTo(true);
+            String viewerHtml = viewerResult.getResponse().getContentAsString();
+            assertThat(viewerHtml)
+                    .doesNotContain("feedback-buttons-container")
+                    .doesNotContain("feedback-thumbs-up")
+                    .doesNotContain("feedback-readonly")
+                    .doesNotContain("Very clear answer!");
+        } finally {
+            jdbcClient.sql("DELETE FROM conversations WHERE id = :id").param("id", convId).update();
+        }
+    }
+
+    private static String extractMessageRow(String html, UUID messageId, UUID nextMessageId) {
+        String startMarker = "id=\"msg-" + messageId + "\"";
+        int start = html.indexOf(startMarker);
+        assertThat(start).as("missing message row for %s", messageId).isGreaterThanOrEqualTo(0);
+        if (nextMessageId != null) {
+            String endMarker = "id=\"msg-" + nextMessageId + "\"";
+            int end = html.indexOf(endMarker, start);
+            assertThat(end).as("missing next message row %s", nextMessageId).isGreaterThan(start);
+            return html.substring(start, end);
+        }
+        int end = html.indexOf("<!-- Input Bar -->", start);
+        assertThat(end).as("missing Input Bar marker after last message").isGreaterThan(start);
+        return html.substring(start, end);
     }
 
     private static String extractRegion(String html, String startMarker, String endMarker) {

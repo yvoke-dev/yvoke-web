@@ -30,6 +30,19 @@
                 <th:block th:if="${!T(java.lang.Boolean).TRUE.equals(isReadOnly)}">
                     <div th:replace="~{chat/fragments/feedback-buttons :: feedback-buttons(messageId=${msg.id}, feedback=${feedbacks != null ? feedbacks[msg.id] : null})}"></div>
                 </th:block>
+                <th:block th:if="${T(java.lang.Boolean).TRUE.equals(isReadOnly) and feedbacks != null and feedbacks[msg.id] != null}"
+                          th:with="fb=${feedbacks[msg.id]}">
+                    <div class="feedback-readonly"
+                         th:classappend="${fb.rating == 1 ? ' is-positive' : (fb.rating == -1 ? ' is-negative' : '')}">
+                        <div class="feedback-readonly-header">
+                            <span th:if="${fb.rating == 1}" class="badge badge-success">👍 Helpful</span>
+                            <span th:if="${fb.rating == -1}" class="badge badge-danger">👎 Unhelpful</span>
+                        </div>
+                        <div th:if="${fb.comment != null and !#strings.isEmpty(#strings.trim(fb.comment))}"
+                             class="feedback-readonly-comment"
+                             th:text="${fb.comment}"></div>
+                    </div>
+                </th:block>
                 
                 <div class="token-usage" th:if="${msg.promptTokens != null and msg.promptTokens > 0}">
                     Prompt: <span th:text="${msg.promptTokens}">0</span>
