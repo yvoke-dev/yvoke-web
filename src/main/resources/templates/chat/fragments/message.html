@@ -30,6 +30,9 @@
                 <th:block th:if="${!T(java.lang.Boolean).TRUE.equals(isReadOnly)}">
                     <div th:replace="~{chat/fragments/feedback-buttons :: feedback-buttons(messageId=${msg.id}, feedback=${feedbacks != null ? feedbacks[msg.id] : null})}"></div>
                 </th:block>
+                <th:block th:if="${T(java.lang.Boolean).TRUE.equals(isReadOnly) and feedbacks != null and feedbacks[msg.id] != null}">
+                    <th:block th:replace="~{chat/fragments/feedback-readonly :: feedback-readonly(${feedbacks[msg.id]})}"></th:block>
+                </th:block>
                 
                 <div class="token-usage" th:if="${msg.promptTokens != null and msg.promptTokens > 0}">
                     Prompt: <span th:text="${msg.promptTokens}">0</span>

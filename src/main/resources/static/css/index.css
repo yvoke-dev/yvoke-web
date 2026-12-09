@@ -1725,6 +1725,40 @@ pre.json-view {
     font-size: 0.8rem !important;
 }
 
+.feedback-readonly {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-bottom: 0.25rem;
+}
+
+.feedback-readonly-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.feedback-readonly-comment {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-base);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--color-accent);
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.feedback-readonly.is-positive .feedback-readonly-comment {
+    border-left-color: var(--color-success);
+}
+
+.feedback-readonly.is-negative .feedback-readonly-comment {
+    border-left-color: var(--color-danger);
+}
+
 /* Streaming blinking cursor */
 .message-assistant.streaming .message-content::after {
     content: "▋";
